@@ -10,8 +10,10 @@
 	import TabBar from '$lib/components/app/TabBar.svelte';
 	import { DEFAULT_LOG_PRESETS } from '$lib/constants';
 	import { can } from '$lib/permissions';
+	import { skipInHistory } from '$lib/skip-history';
 
 	let { data, form } = $props();
+	skipInHistory();
 	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 	const retirable = $derived(can(data.user, 'equipment.update') && data.item.status !== 'retired');
 

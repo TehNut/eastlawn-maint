@@ -2,8 +2,10 @@
 	import CurrentPhotos from '$lib/components/app/CurrentPhotos.svelte';
 	import LogForm from '$lib/components/app/LogForm.svelte';
 	import PageHeader from '$lib/components/app/PageHeader.svelte';
+	import { skipInHistory } from '$lib/skip-history';
 
 	let { data, form } = $props();
+	skipInHistory();
 </script>
 
 <PageHeader title="Edit log" back="/equipment/{data.log.equipmentId}/logs/{data.log.id}" />
