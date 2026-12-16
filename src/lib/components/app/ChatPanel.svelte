@@ -14,6 +14,7 @@
 		jobLine,
 		PROPOSAL_TEXT,
 		type Citation,
+		type Proposal,
 		type ChatMessage,
 		type EquipmentCard,
 		type Part,
@@ -34,7 +35,8 @@
 		starters,
 		intro,
 		chat,
-		applyTo
+		applyTo,
+		proposals = $bindable([])
 	}: {
 		endpoint: string;
 		payload?: Record<string, unknown>;
@@ -48,23 +50,14 @@
 		} | null;
 		// The equipment approved changes apply to. Without it there's nothing to approve.
 		applyTo?: string;
+		// Bound by the page, which keeps them in its snapshot so they survive leaving and coming back.
+		proposals?: Proposal[];
 	} = $props();
-
-	type Proposal = {
-		tool: string;
-		args: Record<string, unknown>;
-		state: 'open' | 'busy' | 'done';
-		// The item a create_equipment proposal made.
-		created?: string;
-		// Service jobs a set_service_jobs proposal deletes, by name.
-		removed?: string[];
-	};
 
 	let chatId = $state<string | null>(null);
 	let messages = $state<ChatMessage[]>([]);
 	// Items replies link to, by id, shown as chips.
 	let equipment = $state<Record<string, EquipmentCard>>({});
-	let proposals = $state<Proposal[]>([]);
 	let input = $state('');
 	let busy = $state(false);
 	let error = $state('');
@@ -77,10 +70,12 @@
 		const id = chat?.id ?? null;
 		untrack(() => {
 			if (id === chatId) return;
+			// Proposals belong to the chat that was open. Mounting with none open keeps the ones the
+			// page restored from its snapshot.
+			if (chatId) proposals = [];
 			chatId = id;
 			messages = chat?.messages ?? [];
 			equipment = chat?.equipment ?? {};
-			proposals = [];
 			reasoningOpen = {};
 			error = '';
 		});
@@ -116,10 +111,11 @@
 				throw new Error(body?.message ?? 'Request failed');
 			}
 			const calls = await readStream(response.body, reply);
-			proposals = calls.map(({ name, args, removed }) => ({
+			proposals = calls.map(({ name, args, removed, item }) => ({
 				tool: name,
 				args: JSON.parse(args || '{}'),
 				removed,
+				item,
 				state: 'open'
 			}));
 			if (proposals.length && !reply.content) reply.content = PROPOSAL_TEXT;
@@ -185,7 +181,7 @@
 
 	// Events from the chat endpoints, one JSON value per `data:` line.
 	async function readStream(body: ReadableStream<Uint8Array>, reply: Reply) {
-		const calls: { name: string; args: string; removed?: string[] }[] = [];
+		const calls: ({ name: string; args: string } & Pick<Proposal, 'removed' | 'item'>)[] = [];
 		const reader = body.getReader();
 		const decoder = new TextDecoder();
 		let buffer = '';
@@ -356,9 +352,24 @@
 					{/each}
 					{#each proposals as proposal (proposal)}
 						<div class="space-y-2 rounded-xl border p-3 text-sm">
-							<p class="font-medium">{TITLES[proposal.tool] ?? proposal.tool}</p>
+							<div>
+								<p class="font-medium">{TITLES[proposal.tool] ?? proposal.tool}</p>
+								{#if proposal.item}
+									<!-- Which item it changes, up front, so it can't be mistaken for another. -->
+									<p>
+										<a href="/equipment/{proposal.item.id}" class="font-medium underline"
+											>{proposal.item.name}</a
+										>
+										<span class="text-muted-foreground">· {proposal.item.location}</span>
+									</p>
+								{:else if proposal.item === null}
+									<p class="text-destructive">
+										This item can't be found, so this can't be applied.
+									</p>
+								{/if}
+							</div>
 							<dl class="space-y-1">
-								{#each Object.entries(proposal.args) as [field, value] (field)}
+								{#each Object.entries(proposal.args).filter(([field]) => field !== 'equipmentId' || proposal.item === undefined) as [field, value] (field)}
 									<div>
 										<dt class="text-xs text-muted-foreground">
 											{field === 'equipmentId' ? 'item' : field}
@@ -407,7 +418,7 @@
 								<div class="flex gap-2">
 									<Button
 										class="h-11 flex-1"
-										disabled={proposal.state === 'busy'}
+										disabled={proposal.state === 'busy' || proposal.item === null}
 										onclick={() => apply(proposal)}
 									>
 										Apply

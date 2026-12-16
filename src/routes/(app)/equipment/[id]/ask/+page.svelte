@@ -2,8 +2,16 @@
 	import ChatHistory from '$lib/components/app/ChatHistory.svelte';
 	import ChatPanel from '$lib/components/app/ChatPanel.svelte';
 	import PageHeader from '$lib/components/app/PageHeader.svelte';
+	import type { Proposal } from '$lib/chat';
 
 	let { data } = $props();
+	// Kept in the page's snapshot, so opening an item from a proposal and coming back keeps it.
+	let proposals = $state<Proposal[]>([]);
+	export const snapshot = {
+		capture: () => $state.snapshot(proposals),
+		restore: (saved: Proposal[]) =>
+			(proposals = saved.map((p) => (p.state === 'busy' ? { ...p, state: 'open' } : p)))
+	};
 </script>
 
 <div class="flex h-dvh flex-col pb-[env(safe-area-inset-bottom)]">
@@ -17,6 +25,7 @@
 		{/snippet}
 	</PageHeader>
 	<ChatPanel
+		bind:proposals
 		endpoint="/api/chat"
 		payload={{ equipmentId: data.item.id }}
 		applyTo={data.item.id}

@@ -78,6 +78,19 @@ export type Reply = {
 
 export type ChatMessage = { role: 'user' | 'assistant' } & Partial<Reply> & { content: string };
 
+// A change the model proposed, waiting for the user to approve it.
+export type Proposal = {
+	tool: string;
+	args: Record<string, unknown>;
+	state: 'open' | 'busy' | 'done';
+	// The item a create_equipment proposal made.
+	created?: string;
+	// Service jobs a set_service_jobs proposal deletes, by name.
+	removed?: string[];
+	// The item it changes, looked up by the server; null if the model named one that isn't there.
+	item?: { id: string; name: string; location: string } | null;
+};
+
 // Said when the model only proposed changes, so the reply isn't empty.
 export const PROPOSAL_TEXT = 'Here is the change I suggest:';
 

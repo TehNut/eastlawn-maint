@@ -19,18 +19,26 @@ const INDEX_LIMIT = 300;
 // Recent history for the item a chat was opened from; get_equipment reaches the rest.
 const ITEM_LOGS = 30;
 
-// The item's current jobs the proposed list leaves out, which applying it would delete.
-async function removedJobs(locals: App.Locals, args: string) {
+// What the approval card shows beyond the arguments: the item it changes, by name, and for a new
+// schedule the current jobs it leaves out, which applying it would delete. Only items this user
+// can access, as applying checks again.
+async function describeProposal(locals: App.Locals, tool: string, args: string) {
 	const { equipmentId, jobs } = JSON.parse(args || '{}');
-	if (typeof equipmentId !== 'string' || !Array.isArray(jobs)) return undefined;
+	if (typeof equipmentId !== 'string') return undefined;
+	const [item] = await locals.db
+		.select({ id: equipment.id, name: equipment.name, location: location.name })
+		.from(equipment)
+		.innerJoin(location, eq(equipment.locationId, location.id))
+		.where(and(eq(equipment.id, equipmentId), inUserLocation(locals, equipment.locationId)));
+	// null tells the card the model named an item that isn't there.
+	if (!item || tool !== 'set_service_jobs' || !Array.isArray(jobs)) return { item: item ?? null };
 	const kept = new Set(jobs.map((j: { id?: unknown }) => j?.id));
 	const current = await locals.db
 		.select({ id: serviceJob.id, name: serviceJob.name })
 		.from(serviceJob)
-		.innerJoin(equipment, eq(serviceJob.equipmentId, equipment.id))
-		.where(and(eq(equipment.id, equipmentId), inUserLocation(locals, equipment.locationId)))
+		.where(eq(serviceJob.equipmentId, item.id))
 		.orderBy(asc(serviceJob.sortOrder));
-	return { removed: current.filter((j) => !kept.has(j.id)).map((j) => j.name) };
+	return { item, removed: current.filter((j) => !kept.has(j.id)).map((j) => j.name) };
 }
 
 export const POST = async ({ request, locals }) => {
@@ -77,8 +85,7 @@ export const POST = async ({ request, locals }) => {
 	const stream = chatStream({
 		first: { chat: id },
 		onFinish: (reply, proposed) => saveReply(locals, appToday(env), id, reply, proposed),
-		describe: (name, args) =>
-			name === 'set_service_jobs' ? removedJobs(locals, args) : Promise.resolve(undefined),
+		describe: (tool, args) => describeProposal(locals, tool, args),
 		complete: (history, tools) => chatCompletion(env, model, history, tools),
 		lookups: generalLookups(locals),
 		messages: [
