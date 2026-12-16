@@ -9,7 +9,7 @@ import {
 	type Citation,
 	type Reply,
 	type Source
-} from '../chat';
+} from '../chat.ts';
 
 // A tool the server answers itself, so it must only read. Anything else the model calls goes to
 // the browser as a proposal.
@@ -31,6 +31,13 @@ const MAX_ROUNDS = 3;
 const MAX_LOOKUPS_PER_ROUND = 3;
 // Enough of a lookup's result for the user to see what the model read, without shipping whole manuals.
 const MAX_TOOL_OUTPUT = 2000;
+// Withholding lookups alone isn't enough: a model that still wants to search either calls one
+// anyway or stops with no text, which the user sees as no response.
+const ANSWER_NOW = {
+	role: 'system',
+	content:
+		'No more lookups are available. Answer now from what you found. If it does not cover the question, say so and give what general guidance you safely can.'
+};
 
 export const searchTool = {
 	type: 'function',
@@ -142,7 +149,7 @@ export function chatStream({
 				for (let round = 0; round < maxRounds; round++) {
 					const last = round === maxRounds - 1;
 					const offered = last ? tools.filter((t) => !lookups[t.function.name]) : tools;
-					const response = await complete(history, offered);
+					const response = await complete(last ? [...history, ANSWER_NOW] : history, offered);
 					if (!response.ok || !response.body) {
 						console.error('AI request failed', response.status, await response.text());
 						send({ error: 'The AI service returned an error' });
