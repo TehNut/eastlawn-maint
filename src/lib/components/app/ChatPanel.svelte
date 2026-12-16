@@ -11,6 +11,7 @@
 	import {
 		applyEvent,
 		finishReply,
+		jobLine,
 		PROPOSAL_TEXT,
 		type Citation,
 		type ChatMessage,
@@ -55,6 +56,8 @@
 		state: 'open' | 'busy' | 'done';
 		// The item a create_equipment proposal made.
 		created?: string;
+		// Service jobs a set_service_jobs proposal deletes, by name.
+		removed?: string[];
 	};
 
 	let chatId = $state<string | null>(null);
@@ -113,9 +116,10 @@
 				throw new Error(body?.message ?? 'Request failed');
 			}
 			const calls = await readStream(response.body, reply);
-			proposals = calls.map(({ name, args }) => ({
+			proposals = calls.map(({ name, args, removed }) => ({
 				tool: name,
 				args: JSON.parse(args || '{}'),
+				removed,
 				state: 'open'
 			}));
 			if (proposals.length && !reply.content) reply.content = PROPOSAL_TEXT;
@@ -158,7 +162,8 @@
 	const TITLES: Record<string, string> = {
 		update_equipment: 'Update equipment',
 		add_maintenance_log: 'Add maintenance log',
-		create_equipment: 'Add equipment'
+		create_equipment: 'Add equipment',
+		set_service_jobs: 'Replace service schedule'
 	};
 
 	// Every page the model read, grouped by manual, for the list under a reply.
@@ -180,7 +185,7 @@
 
 	// Events from the chat endpoints, one JSON value per `data:` line.
 	async function readStream(body: ReadableStream<Uint8Array>, reply: Reply) {
-		const calls: { name: string; args: string }[] = [];
+		const calls: { name: string; args: string; removed?: string[] }[] = [];
 		const reader = body.getReader();
 		const decoder = new TextDecoder();
 		let buffer = '';
@@ -364,12 +369,28 @@
 												<a href="/equipment/{value}" class="underline"
 													>{equipment[String(value)]?.name ?? 'Open item'}</a
 												>
+											{:else if field === 'jobs' && Array.isArray(value)}
+												<!-- The whole new list: anything the item has that isn't here is removed. -->
+												{value.length
+													? value.map((j) => `• ${jobLine(j)}`).join('\n')
+													: 'No service jobs'}
 											{:else}
 												{String(value)}
 											{/if}
 										</dd>
 									</div>
 								{/each}
+								{#if proposal.removed?.length}
+									<div>
+										<dt class="text-xs font-medium text-destructive">deletes</dt>
+										<dd class="whitespace-pre-wrap text-destructive">
+											{proposal.removed.map((name) => `• ${name}`).join('\n')}
+										</dd>
+										<dd class="text-xs text-muted-foreground">
+											Past logs stay, but are no longer linked to these jobs.
+										</dd>
+									</div>
+								{/if}
 							</dl>
 							{#if proposal.state === 'done'}
 								<p role="status" class="text-muted-foreground">

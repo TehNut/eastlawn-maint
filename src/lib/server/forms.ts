@@ -152,8 +152,10 @@ const LogPresets = z
 	.max(MAX_LOG_PRESETS, `Keep it to ${MAX_LOG_PRESETS} presets`);
 
 // A new question, and the chat it continues (none starts one). History comes from the database.
+// equipmentId is the item a chat was opened from, which adds its context.
 export const ChatQuestion = z.object({
 	chatId: z.string().max(32).nullable().default(null),
+	equipmentId: z.string().max(32).nullable().default(null),
 	content: z.string().trim().min(1).max(8000)
 });
 
@@ -177,10 +179,43 @@ const text = (max: number) =>
 export const AiEquipmentPatch = z.strictObject({
 	name: z.string().trim().min(1).max(500).optional(),
 	status: z.enum(statusValues).optional(),
+	// By name, resolved against the user's own locations when applied.
+	location: z.string().trim().min(1).max(500).optional(),
+	category: z.enum(categoryValues).optional(),
+	// Kebab-case, as the form stores it.
+	kind: z
+		.string()
+		.trim()
+		.toLowerCase()
+		.max(60)
+		.transform((v) => v.replace(/\s+/g, '-') || null)
+		.optional(),
+	// "none" removes the meter.
+	meterUnit: z
+		.enum([...meterUnitValues, 'none'])
+		.transform((v) => (v === 'none' ? null : v))
+		.optional(),
 	manufacturer: text(500),
 	model: text(500),
 	serialNumber: text(500),
+	year: z.number().int().min(1900).max(2100).optional(),
+	place: text(200),
+	operatorName: text(100),
 	notes: text(5000)
+});
+// The model may leave out what the form always sends.
+const jobDefaults = {
+	meterEvery: null,
+	calendarEvery: null,
+	calendarUnit: null,
+	consumables: [],
+	notes: ''
+};
+export const AiServiceJobs = z.strictObject({
+	jobs: z.preprocess(
+		(v) => (Array.isArray(v) ? v.map((j) => ({ ...jobDefaults, ...j })) : v),
+		ServiceJobs
+	)
 });
 // A new item the assistant proposed. The location comes by name, resolved against the user's own.
 export const AiNewEquipment = z.strictObject({

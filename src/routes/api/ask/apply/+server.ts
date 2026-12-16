@@ -1,17 +1,23 @@
 import { env } from '$env/dynamic/private';
 import { error, json } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { inUserLocation, requirePermission } from '$lib/server/access';
-import { equipment, maintenanceLog, newId } from '$lib/server/db/schema';
-import { AiEquipmentPatch, AiLog, AiNewEquipment } from '$lib/server/forms';
+import { equipment, maintenanceLog, newId, serviceJob } from '$lib/server/db/schema';
+import { AiEquipmentPatch, AiServiceJobs, AiLog, AiNewEquipment } from '$lib/server/forms';
 import { loadLocations } from '$lib/server/locations';
-import { appToday, readingProblem, refreshDue, syncLogReading } from '$lib/server/schedule';
+import {
+	appToday,
+	readingProblem,
+	refreshDue,
+	saveServiceJobs,
+	syncLogReading
+} from '$lib/server/schedule';
 
 const Body = z.discriminatedUnion('tool', [
 	z.object({ tool: z.literal('create_equipment'), args: z.unknown() }),
 	z.object({
-		tool: z.enum(['update_equipment', 'add_maintenance_log']),
+		tool: z.enum(['update_equipment', 'add_maintenance_log', 'set_service_jobs']),
 		equipmentId: z.string(),
 		args: z.unknown()
 	})
@@ -26,17 +32,64 @@ export const POST = async ({ request, locals }) => {
 	if (parsed.data.tool === 'create_equipment') return create(locals, parsed.data.args);
 	const { equipmentId, tool, args } = parsed.data;
 
-	const [item] = await locals.db
-		.select({ id: equipment.id, meterUnit: equipment.meterUnit })
-		.from(equipment)
-		.where(and(eq(equipment.id, equipmentId), inUserLocation(locals, equipment.locationId)));
+	const visible = (id: string) =>
+		locals.db
+			.select({
+				id: equipment.id,
+				meterUnit: equipment.meterUnit,
+				attachedToId: equipment.attachedToId
+			})
+			.from(equipment)
+			.where(and(eq(equipment.id, id), inUserLocation(locals, equipment.locationId)))
+			.then((rows) => rows[0]);
+	const item = await visible(equipmentId);
 	if (!item) error(404, 'Not found');
 
 	if (tool === 'update_equipment') {
 		requirePermission(locals, 'equipment.update');
 		const patch = AiEquipmentPatch.safeParse(args);
 		if (!patch.success || !Object.keys(patch.data).length) error(400, 'Invalid change');
-		await locals.db.update(equipment).set(patch.data).where(eq(equipment.id, equipmentId));
+		const { location, ...fields } = patch.data;
+		let locationId: string | undefined;
+		if (location !== undefined) {
+			if (item.attachedToId)
+				error(400, 'It is attached to another item, so it goes where that goes');
+			// Only the user's own locations, as on the edit page.
+			const found = (await loadLocations(locals)).find((l) => l.name === location);
+			if (!found) error(400, 'Choose one of your locations');
+			locationId = found.id;
+		}
+		// Same rule as the edit page: meter intervals need a meter.
+		if (fields.meterUnit === null) {
+			const [metered] = await locals.db
+				.select({ id: serviceJob.id })
+				.from(serviceJob)
+				.where(and(eq(serviceJob.equipmentId, equipmentId), isNotNull(serviceJob.meterEvery)))
+				.limit(1);
+			if (metered)
+				error(400, 'Some service jobs use meter intervals. Remove those intervals first.');
+		}
+		await locals.db
+			.update(equipment)
+			.set({ ...fields, ...(locationId && { locationId }) })
+			.where(eq(equipment.id, equipmentId));
+		// Attachments go where their parent goes.
+		if (locationId)
+			await locals.db
+				.update(equipment)
+				.set({ locationId })
+				.where(eq(equipment.attachedToId, equipmentId));
+		if ('meterUnit' in fields) await refreshDue(locals.db, equipmentId);
+	} else if (tool === 'set_service_jobs') {
+		requirePermission(locals, 'equipment.update');
+		const parsed = AiServiceJobs.safeParse(args);
+		if (!parsed.success) error(400, parsed.error.issues[0].message);
+		// Same rule as the edit page.
+		if (!item.meterUnit && parsed.data.jobs.some((j) => j.meterEvery))
+			error(400, 'This item has no meter, so use calendar intervals.');
+		// Ids that aren't this item's jobs become new jobs.
+		await saveServiceJobs(locals.db, equipmentId, parsed.data.jobs);
+		await refreshDue(locals.db, equipmentId);
 	} else {
 		requirePermission(locals, 'log.create');
 		const log = AiLog.safeParse(args);

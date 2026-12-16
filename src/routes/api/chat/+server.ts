@@ -1,27 +1,37 @@
 import { env } from '$env/dynamic/private';
 import { error } from '@sveltejs/kit';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { inUserLocation, requirePermission } from '$lib/server/access';
 import { chatStream } from '$lib/server/ai-chat';
-import {
-	chatCompletion,
-	createEquipmentTool,
-	generalPrompt,
-	updateEquipmentTool
-} from '$lib/server/ai';
+import { chatCompletion, generalPrompt, proposalTools } from '$lib/server/ai';
 import { generalLookups, generalTools } from '$lib/server/ai-lookups';
-import { equipment, location } from '$lib/server/db/schema';
+import { equipment, location, maintenanceLog, serviceJob } from '$lib/server/db/schema';
 import { addQuestion, saveReply } from '$lib/server/chats';
 import { ChatQuestion } from '$lib/server/forms';
 import { appToday } from '$lib/server/schedule';
 import { loadLocations } from '$lib/server/locations';
 import { currentModel } from '$lib/server/settings';
-import { can } from '$lib/permissions';
 
 // An item can take several steps: find it, read it, search its manual, then answer.
 const MAX_ROUNDS = 5;
 // Enough for a real inventory. Past this the prompt says to use find_equipment instead.
 const INDEX_LIMIT = 300;
+// Recent history for the item a chat was opened from; get_equipment reaches the rest.
+const ITEM_LOGS = 30;
+
+// The item's current jobs the proposed list leaves out, which applying it would delete.
+async function removedJobs(locals: App.Locals, args: string) {
+	const { equipmentId, jobs } = JSON.parse(args || '{}');
+	if (typeof equipmentId !== 'string' || !Array.isArray(jobs)) return undefined;
+	const kept = new Set(jobs.map((j: { id?: unknown }) => j?.id));
+	const current = await locals.db
+		.select({ id: serviceJob.id, name: serviceJob.name })
+		.from(serviceJob)
+		.innerJoin(equipment, eq(serviceJob.equipmentId, equipment.id))
+		.where(and(eq(equipment.id, equipmentId), inUserLocation(locals, equipment.locationId)))
+		.orderBy(asc(serviceJob.sortOrder));
+	return { removed: current.filter((j) => !kept.has(j.id)).map((j) => j.name) };
+}
 
 export const POST = async ({ request, locals }) => {
 	requirePermission(locals, 'ai.use');
@@ -39,22 +49,36 @@ export const POST = async ({ request, locals }) => {
 		.orderBy(asc(location.name), asc(equipment.name))
 		.limit(INDEX_LIMIT + 1);
 
+	// A chat opened from an item starts with that item's context; the tools are the same.
+	const { equipmentId, chatId, content } = parsed.data;
+	const item = equipmentId
+		? await locals.db.query.equipment.findFirst({
+				where: and(eq(equipment.id, equipmentId), inUserLocation(locals, equipment.locationId)),
+				with: {
+					location: true,
+					manual: { columns: { name: true, chunkCount: true } },
+					logs: { orderBy: [desc(maintenanceLog.performedOn)], limit: ITEM_LOGS },
+					serviceJobs: { orderBy: [asc(serviceJob.sortOrder)] }
+				}
+			})
+		: undefined;
+	if (equipmentId && !item) error(404, 'Not found');
+
 	const locations = await loadLocations(locals);
-	const modify = can(locals.user, 'ai.modify');
-	const offer = {
-		create: modify && can(locals.user, 'equipment.create') && locations.length > 0,
-		update: modify && can(locals.user, 'equipment.update')
-	};
 	const tools = [
 		...generalTools,
-		...(offer.create ? [createEquipmentTool(locations.map((l) => l.name))] : []),
-		...(offer.update ? [updateEquipmentTool(true)] : [])
+		...proposalTools(
+			locals.user,
+			locations.map((l) => l.name)
+		)
 	];
 
-	const { id, history } = await addQuestion(locals, null, parsed.data.chatId, parsed.data.content);
+	const { id, history } = await addQuestion(locals, equipmentId, chatId, content);
 	const stream = chatStream({
 		first: { chat: id },
 		onFinish: (reply, proposed) => saveReply(locals, appToday(env), id, reply, proposed),
+		describe: (name, args) =>
+			name === 'set_service_jobs' ? removedJobs(locals, args) : Promise.resolve(undefined),
 		complete: (history, tools) => chatCompletion(env, model, history, tools),
 		lookups: generalLookups(locals),
 		messages: [
@@ -65,7 +89,8 @@ export const POST = async ({ request, locals }) => {
 					rows.slice(0, INDEX_LIMIT),
 					rows.length > INDEX_LIMIT,
 					appToday(env),
-					offer
+					tools.map((t) => t.function.name),
+					item
 				)
 			},
 			...history

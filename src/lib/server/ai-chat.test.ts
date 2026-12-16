@@ -40,3 +40,30 @@ test('chatStream tells the model to answer on its last round', async () => {
 	assert.ok(isNudge(requests[2].messages.at(-1)!));
 	assert.deepEqual(requests[2].tools, ['propose']);
 });
+
+test('chatStream adds what describe returns to a proposal', async () => {
+	const call = (name: string) =>
+		new Response(
+			`data: ${JSON.stringify({
+				choices: [
+					{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name, arguments: '{}' } }] } }
+				]
+			})}\n\ndata: [DONE]\n\n`
+		);
+	const stream = chatStream({
+		complete: async () => call('set_service_jobs'),
+		lookups: {},
+		messages: [{ role: 'user', content: 'q' }],
+		tools: [{ function: { name: 'set_service_jobs' } }],
+		describe: async (name) => (name === 'set_service_jobs' ? { removed: ['Oil'] } : undefined)
+	});
+	const events = (await new Response(stream).text())
+		.split('\n\n')
+		.filter((l) => l.startsWith('data:'))
+		.map((l) => JSON.parse(l.slice(5)));
+	assert.deepEqual(events.find((e) => e.toolCall).toolCall, {
+		name: 'set_service_jobs',
+		args: '{}',
+		removed: ['Oil']
+	});
+});

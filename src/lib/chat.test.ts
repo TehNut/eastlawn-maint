@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyEvent, emptyReply, EQUIPMENT_HREF, finishReply, linkedEquipment } from './chat.ts';
+import {
+	applyEvent,
+	emptyReply,
+	EQUIPMENT_HREF,
+	finishReply,
+	linkedEquipment,
+	jobLine
+} from './chat.ts';
 
 test('applyEvent builds the reply the browser shows and the server saves', () => {
 	const reply = emptyReply();
@@ -29,4 +36,25 @@ test('equipment links the model writes are found, and nothing else', () => {
 	assert.deepEqual(linkedEquipment(reply), ['a1b2c3d4e5f6a7b8', 'fx-02']);
 	assert.equal('/equipment/fx-02'.match(EQUIPMENT_HREF)?.[1], 'fx-02');
 	assert.equal('/equipment/fx-02/edit'.match(EQUIPMENT_HREF), null);
+});
+
+test('jobLine shows intervals, consumables and notes', () => {
+	assert.equal(
+		jobLine(
+			{
+				name: 'Engine oil',
+				meterEvery: 250,
+				calendarEvery: 12,
+				calendarUnit: 'months',
+				consumables: [{ item: 'Oil filter', spec: 'HH164-32430', qty: '1' }],
+				notes: 'Warm engine first'
+			},
+			'hours'
+		),
+		'Engine oil: every 250 hours or 12 months | consumables: 1 Oil filter HH164-32430 | notes: Warm engine first'
+	);
+	assert.equal(
+		jobLine({ name: 'Inspect', calendarEvery: 30, calendarUnit: 'days' }),
+		'Inspect: every 30 days'
+	);
 });

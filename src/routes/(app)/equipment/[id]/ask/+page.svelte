@@ -17,7 +17,7 @@
 		{/snippet}
 	</PageHeader>
 	<ChatPanel
-		endpoint="/api/ask"
+		endpoint="/api/chat"
 		payload={{ equipmentId: data.item.id }}
 		applyTo={data.item.id}
 		chat={data.chat}

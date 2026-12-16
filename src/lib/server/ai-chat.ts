@@ -25,7 +25,6 @@ const EXCERPT_LENGTH = 280;
 export const excerpt = (text: string) =>
 	text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH).trimEnd()}…` : text;
 
-const SEARCH_TOOL = 'search_manual';
 // Rounds of model calls per question; the last one must answer.
 const MAX_ROUNDS = 3;
 const MAX_LOOKUPS_PER_ROUND = 3;
@@ -37,21 +36,6 @@ const ANSWER_NOW = {
 	role: 'system',
 	content:
 		'No more lookups are available. Answer now from what you found. If it does not cover the question, say so and give what general guidance you safely can.'
-};
-
-export const searchTool = {
-	type: 'function',
-	function: {
-		name: SEARCH_TOOL,
-		description:
-			"Keyword search of this equipment's operator manual. Returns the best matching passages with page numbers. Use the wording a manual would use; try different terms if nothing relevant comes back.",
-		parameters: {
-			type: 'object',
-			properties: { query: { type: 'string', description: 'Search keywords' } },
-			required: ['query'],
-			additionalProperties: false
-		}
-	}
 };
 
 // Streams one model reply, passing text and reasoning through and collecting tool calls, which
@@ -114,7 +98,8 @@ export function chatStream({
 	tools,
 	maxRounds = MAX_ROUNDS,
 	first,
-	onFinish
+	onFinish,
+	describe
 }: {
 	complete: (messages: Message[], tools: Tool[]) => Promise<Response>;
 	lookups: Record<string, Lookup>;
@@ -123,6 +108,8 @@ export function chatStream({
 	maxRounds?: number;
 	first?: Record<string, unknown>;
 	onFinish?: (reply: Reply, proposed: boolean) => Promise<Record<string, unknown> | void>;
+	// What the approval card needs to know beyond the arguments, such as what a change removes.
+	describe?: (name: string, args: string) => Promise<Record<string, unknown> | undefined>;
 }) {
 	const encoder = new TextEncoder();
 	return new ReadableStream<Uint8Array>({
@@ -167,7 +154,12 @@ export function chatStream({
 						for (const { name, args } of calls) {
 							if (!tools.some((t) => t.function.name === name)) continue;
 							proposed = true;
-							send({ toolCall: { name, args } });
+							// A failed description still leaves the proposal; applying re-checks everything.
+							const extra = await describe?.(name, args).catch((e) => {
+								console.error('Could not describe proposal', e);
+								return undefined;
+							});
+							send({ toolCall: { name, args, ...extra } });
 						}
 						break;
 					}

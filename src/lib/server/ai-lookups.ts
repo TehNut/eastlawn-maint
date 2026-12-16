@@ -1,10 +1,10 @@
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { statusLabel, statusValues } from '$lib/constants';
-import { equipmentDetails, logLines } from './ai';
+import { equipmentDetails, jobLines, logLines } from './ai';
 import { inUserLocation } from './access';
 import { excerpt, type Lookup } from './ai-chat';
-import { equipment, location, maintenanceLog } from './db/schema';
+import { equipment, location, maintenanceLog, serviceJob } from './db/schema';
 import { contains, equipmentMatches } from './equipment';
 import { searchManual } from './manuals';
 
@@ -83,7 +83,8 @@ export function generalLookups(locals: App.Locals): Record<string, Lookup> {
 			with: {
 				location: { columns: { name: true } },
 				manual: { columns: { id: true, name: true, chunkCount: true } },
-				logs: { orderBy: [desc(maintenanceLog.performedOn)], limit: LOG_LIMIT }
+				logs: { orderBy: [desc(maintenanceLog.performedOn)], limit: LOG_LIMIT },
+				serviceJobs: { orderBy: [asc(serviceJob.sortOrder)] }
 			}
 		});
 
@@ -134,6 +135,9 @@ export function generalLookups(locals: App.Locals): Record<string, Lookup> {
 					text: [
 						...equipmentDetails(found),
 						`Manual: ${found.manual ? `${found.manual.name}${found.manual.chunkCount ? '' : ' (scanned, cannot be searched)'}` : 'None'}`,
+						'',
+						'Service jobs:',
+						...jobLines(found.serviceJobs, found.meterUnit),
 						'',
 						`Maintenance history (newest first, ${logs.length} shown):`,
 						...(logs.length ? logs : ['None recorded.'])

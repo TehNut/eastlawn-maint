@@ -14,6 +14,32 @@ export type Citation = {
 
 export type Source = { id: string; name: string };
 
+// One service job as text, for the model to read and for the approval card.
+export type JobText = {
+	name: string;
+	meterEvery?: number | null;
+	calendarEvery?: number | null;
+	calendarUnit?: string | null;
+	consumables?: { item: string; spec: string; qty: string }[];
+	notes?: string | null;
+};
+export function jobLine(job: JobText, meterUnit = 'on the meter') {
+	const every = [
+		job.meterEvery && `${job.meterEvery} ${meterUnit}`,
+		job.calendarEvery && `${job.calendarEvery} ${job.calendarUnit ?? 'months'}`
+	].filter(Boolean);
+	const parts = (job.consumables ?? []).map((p) =>
+		[p.qty, p.item, p.spec].filter(Boolean).join(' ')
+	);
+	return [
+		`${job.name}: every ${every.join(' or ')}`,
+		parts.length && `consumables: ${parts.join('; ')}`,
+		job.notes && `notes: ${job.notes}`
+	]
+		.filter(Boolean)
+		.join(' | ');
+}
+
 // An item the reply links to, shown as an inline chip. Looked up when shown, so it's current.
 export type EquipmentCard = {
 	id: string;
